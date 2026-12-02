@@ -1,94 +1,108 @@
-# StellarYield Bridge — Paso 0: transferencia CCTP manual
+🌐 **English** | [Español](README.es.md)
 
-Antes de escribir el contrato Soroban, hacemos a mano una transferencia de USDC
-de **Stellar testnet** a **Arbitrum Sepolia** con CCTP de Circle. Sirve para
-comprobar que el camino funciona y para aprender el flujo burn → attestation → mint.
+# Vault Stellar Bridge (Soroban CCTP V2 Gateway)
 
-> Estado: el script está basado en el quickstart oficial de Circle (Stellar → Arc)
-> con el destino cambiado a Arbitrum Sepolia. **Todavía no se ha ejecutado ni
-> compilado**: hay que correrlo en tu máquina (ver "Puntos por confirmar").
+> Soroban smart contract gateway and CCTP V2 tooling that bridges **native USDC** from **Stellar** to **Arbitrum** (burn-and-mint 1:1), enabling idle Stellar USDC liquidity to flow directly into AI-assisted DeFi yield vaults on [ArbiAgent Vault](https://github.com/YisusCode1/ArbiAgent_Vault).
 
-## Qué hace
+Built as part of the **Stellar Instaward** grant program.
 
-1. `burn`: aprueba el gasto y quema USDC en Stellar con `deposit_for_burn`.
-2. `attest <hash>`: espera a que Circle genere la attestation de ese burn.
-3. `mint <hash>`: manda la attestation a `receiveMessage` en Arbitrum Sepolia, lo que acuña USDC nativo en la dirección destino.
-4. `all`: hace los tres pasos seguidos.
+> **Current Status:** Live and verified end-to-end on **Stellar Testnet → Arbitrum Sepolia** (Pre-mainnet / Testnet MVP). Native USDC transfers settle in **~13 seconds** with zero wrapped-token risk.
 
-El `destination_caller` va en cero, así que **cualquier dirección puede hacer el mint**.
-Eso confirma que el paso manual es viable y que un relayer futuro no necesita permisos.
+---
 
-## Requisitos (todo en testnet)
+## How It Works
 
-- Node.js 22.18 o superior.
-- Una cuenta Stellar testnet **nueva** para el proyecto, con:
-  - XLM de prueba (Friendbot en https://lab.stellar.org/account/fund),
-  - trustline a USDC (Stellar Lab permite crearla),
-  - USDC de prueba de Stellar desde https://faucet.circle.com.
-- Una wallet EVM **nueva** para el proyecto, con ETH de Arbitrum Sepolia para pagar el gas del mint.
-- **No uses la clave del agente de IA de ArbiAgent** ni ninguna clave con fondos reales.
+1. **Approve & Burn on Stellar (Soroban):** Our Soroban gateway contract (`contracts/src/lib.rs`) approves native USDC and invokes Circle's official `TokenMessengerMinter` (`deposit_for_burn`) on Stellar Testnet.
+2. **Attestation (Circle Iris API V2):** Circle verifies the burn on Stellar (Domain `27`) and issues a cryptographic attestation via Iris API V2.
+3. **Native Mint on Arbitrum:** `MessageTransmitterV2` (`receiveMessage`) on Arbitrum Sepolia (Domain `3`) mints the exact 1:1 amount of native USDC—no wrapped tokens and no vulnerable liquidity pools.
+4. **Vault Deposit:** The freshly minted native USDC is deposited into the non-custodial [ArbiAgent ERC-4626 Vault](https://github.com/YisusCode1/ArbiAgent_Vault) to earn real on-chain yield via Aave V3.
 
-## Uso
+*Note: `destination_caller` is set to zero, allowing any address—or our upcoming 24/7 automated relayer—to permissionlessly complete the mint on Arbitrum.*
+
+---
+
+## Verified On-Chain Evidence (Testnet End-to-End Proof)
+
+The full cross-chain flow (**1.00 USDC** from Stellar Testnet to Arbitrum Sepolia, credited into the ArbiAgent Moderate Vault) has been executed and verified on-chain with a **13-second settlement time**:
+
+| Step | Network | Timestamp (UTC) | Transaction |
+|---|---|---|---|
+| 1. Native USDC Burn (`1.00 USDC`) | Stellar Testnet | `05:49:12 UTC` | [`3425dc8a...45727d`](https://stellar.expert/explorer/testnet/tx/3425dc8afe7651693eca1841221d98cdf7253830a1576ee00aa5ead3d045727d) |
+| 2. Native USDC Mint (`1.00 USDC`) | Arbitrum Sepolia | `05:49:25 UTC` | [`0x91d0f33e...c6e36f`](https://sepolia.arbiscan.io/tx/0x91d0f33e372fb3e363d1f467cfd243c212599140f82fe643eab0772378c6e36f) |
+
+---
+
+## Reference Contracts & Parameters (Testnet)
+
+| Parameter | Value |
+|---|---|
+| Stellar CCTP Domain | `27` |
+| Arbitrum (Sepolia) CCTP Domain | `3` |
+| Stellar Testnet `TokenMessengerMinter` | `CDNG7HXAPBWICI2E3AUBP3YZWZELJLYSB6F5CC7WLDTLTHVM74SLRTHP` |
+| Stellar Testnet USDC (SAC Contract) | `CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA` |
+| Arbitrum Sepolia `MessageTransmitterV2` | [`0xE737e5cEBEEBa77EFE34D4aa090756590b1CE275`](https://sepolia.arbiscan.io/address/0xE737e5cEBEEBa77EFE34D4aa090756590b1CE275) |
+| Arbitrum Sepolia Native USDC | [`0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d`](https://sepolia.arbiscan.io/token/0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d) |
+| ArbiAgent Moderate Vault (Arbitrum Sepolia) | [`0x6Ab1F75e863730de07b68fF87B67717d36cA0Df8`](https://sepolia.arbiscan.io/address/0x6Ab1F75e863730de07b68fF87B67717d36cA0Df8) |
+| Circle Iris Attestation API (Testnet) | `https://iris-api-sandbox.circle.com/v2/messages/27?transactionHash=<burn_hash>` |
+
+**Decimals note:** USDC uses **7 decimals** on Stellar and **6 decimals** on Arbitrum. When burning from Stellar, amounts are aligned to the 6th decimal place.
+
+---
+
+## CLI Scripts (Manual CCTP Testing)
+
+In addition to the Soroban gateway contract (`contracts/src/lib.rs`) and frontend integration in `ArbiAgent_Vault`, this repository includes standalone CLI scripts to test the `burn → attest → mint` pipeline manually.
+
+### Requirements (Testnet Only)
+
+- **Node.js 22.18+**
+- A dedicated **Stellar Testnet** account funded with:
+  - Test XLM via Friendbot (`https://lab.stellar.org/account/fund`)
+  - A USDC trustline
+  - Testnet USDC from Circle's faucet (`https://faucet.circle.com`)
+- A dedicated **EVM wallet** with Arbitrum Sepolia ETH to cover mint gas.
+- **Security:** Never use mainnet keys or the ArbiAgent AI agent key for local testing.
+
+### Usage
 
 ```bash
 npm install
-cp .env.example .env      # rellena STELLAR_SECRET_KEY y EVM_PRIVATE_KEY
-npm run typecheck         # debe terminar sin errores
+cp .env.example .env      # Set STELLAR_SECRET_KEY and EVM_PRIVATE_KEY
+npm run typecheck         # Verify TypeScript compilation
 
-npm run burn              # imprime el hash del burn; guárdalo
-npm run attest -- <hash>  # opcional: solo espera la attestation
-npm run mint -- <hash>    # hace el mint y muestra el saldo antes y después
+npm run burn              # Executes deposit_for_burn and prints the burn hash
+npm run attest -- <hash>  # Optional: polls Circle Iris V2 for the attestation
+npm run mint -- <hash>    # Calls receiveMessage on Arbitrum Sepolia and prints balances
 ```
 
-Para una prueba rápida de punta a punta: `npm run all`.
+For a single end-to-end CLI run (starting with `AMOUNT_USDC=1`):
 
-Empieza con `AMOUNT_USDC=1`.
+```bash
+npm run all
+```
 
-## Qué comprobar al terminar
+---
 
-- El burn aparece en Stellar Expert (testnet) con estado de éxito.
-- El mint aparece en Arbiscan Sepolia y el saldo de USDC de la dirección destino sube.
-- El USDC acuñado es el mismo token que usan los vaults de ArbiAgent
-  (`0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d`), así que se puede depositar tal cual.
+## Roadmap
 
-## Datos de referencia
+- [x] **Phase 1 (Completed — Stellar Instaward):** Soroban CCTP V2 gateway contract (`approve` + `deposit_for_burn`), verified ~13s burn-and-mint execution on Stellar Testnet → Arbitrum Sepolia, and frontend integration with MetaMask Stellar Snap.
+- [ ] **Phase 2 (Automation & Gasless UX):** 24/7 automated CCTP relayer, gasless Arbitrum execution via ZeroDev Paymaster (so Stellar users never need ETH), and reverse withdrawal flow back to Stellar.
+- [ ] **Phase 3 (Production):** Full smart contract security audit and Mainnet deployment (Stellar Mainnet ↔ Arbitrum One).
 
-| Dato | Valor |
-|---|---|
-| Dominio CCTP de Stellar | 27 |
-| Dominio CCTP de Arbitrum (Sepolia) | 3 |
-| Stellar testnet `TokenMessengerMinter` | `CDNG7HXAPBWICI2E3AUBP3YZWZELJLYSB6F5CC7WLDTLTHVM74SLRTHP` |
-| Stellar testnet USDC (contrato) | `CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA` |
-| Arbitrum Sepolia `MessageTransmitterV2` | `0xE737e5cEBEEBa77EFE34D4aa090756590b1CE275` |
-| Arbitrum Sepolia USDC | `0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d` |
-| API de attestations (testnet) | `https://iris-api-sandbox.circle.com/v2/messages/27?transactionHash=<burn>` |
+---
 
-Decimales: USDC en Stellar usa 7 y en Arbitrum 6. Al quemar desde Stellar se
-quema solo hasta el sexto decimal.
+## Team
 
-## Puntos por confirmar al ejecutarlo
+- **Raúl Jesús Alfaro Álvarez**
+- **Geraldine Nuñez Vasquez**
 
-1. **Fast Transfer desde Stellar.** El quickstart usa `min_finality_threshold = 1000` con `max_fee`, pero la tabla de dominios de Circle marca Fast Transfer como "N/A" para Stellar. Si el burn o la attestation fallan, prueba `MIN_FINALITY_THRESHOLD=2000` (Standard) en `.env`.
-2. **Versión de CCTP en Stellar.** La página de contratos pide confirmar la versión que se integra. El quickstart usa la API v2.
-3. **Tiempo de la attestation.** El quickstart dice que puede tardar varios minutos. El script espera hasta 30.
-4. **Hash de Soroban.** Guarda el hash del burn: sin él no se puede pedir la attestation.
+---
 
-## Evidencia para el Instaward (Deliverable 2)
+## References
 
-Guarda el link del burn en Stellar Expert, el link del mint en Arbiscan y una captura del saldo
-antes y después. Es justo lo que pide el SOW como evidencia verificable.
-
-## Siguiente paso
-
-Con el USDC ya en Arbitrum Sepolia, depositarlo en el vault (`approve` y luego
-`deposit(assets, receiver)`) y comprobar que aparecen las shares.
-
-## Fuentes
-
-- CCTP on Stellar: https://developers.circle.com/cctp/references/stellar
-- Contratos de Stellar: https://developers.circle.com/cctp/references/stellar-contracts
-- Quickstart Stellar → Arc: https://developers.circle.com/cctp/quickstarts/transfer-usdc-stellar-arc
-- Dominios soportados: https://developers.circle.com/cctp/concepts/supported-chains-and-domains
-- Contratos EVM de CCTP: https://developers.circle.com/cctp/references/contract-addresses
-- Direcciones de USDC: https://developers.circle.com/stablecoins/usdc-contract-addresses
-- Guía técnica de CCTP: https://developers.circle.com/cctp/references/technical-guide
+- [Circle CCTP on Stellar](https://developers.circle.com/cctp/references/stellar)
+- [Stellar CCTP Contract Addresses](https://developers.circle.com/cctp/references/stellar-contracts)
+- [Supported Chains and Domains](https://developers.circle.com/cctp/concepts/supported-chains-and-domains)
+- [EVM CCTP Contract Addresses](https://developers.circle.com/cctp/references/contract-addresses)
+- [USDC Contract Addresses](https://developers.circle.com/stablecoins/usdc-contract-addresses)
+- [CCTP Technical Guide](https://developers.circle.com/cctp/references/technical-guide)
